@@ -22,6 +22,26 @@ bool IsTrailingSurrogate(char32_t code_point) {
   return (code_point & 0xFFFFFC00) == 0xDC00;
 }
 
+// Returns |range| widened so that neither end is inside a surrogate pair. A
+// collapsed range moves to the start of the pair.
+//
+// The framework can report such an offset, for example for a caret next to an
+// emoji in right-to-left text. Inserting text there would split the pair.
+TextRange WithoutSplitPairs(const std::u16string& text,
+                            const TextRange& range) {
+  auto splits_pair = [&text](size_t position) {
+    return position > 0 && position < text.length() &&
+           IsLeadingSurrogate(text[position - 1]) &&
+           IsTrailingSurrogate(text[position]);
+  };
+  const size_t start = range.start() - (splits_pair(range.start()) ? 1 : 0);
+  if (range.collapsed()) {
+    return TextRange(start);
+  }
+  const size_t end = range.end() + (splits_pair(range.end()) ? 1 : 0);
+  return range.reversed() ? TextRange(end, start) : TextRange(start, end);
+}
+
 }  // namespace
 
 TextInputModel::TextInputModel() = default;
@@ -37,8 +57,8 @@ bool TextInputModel::SetText(const std::string& text,
     return false;
   }
 
-  selection_ = selection;
-  composing_range_ = composing_range;
+  selection_ = WithoutSplitPairs(text_, selection);
+  composing_range_ = WithoutSplitPairs(text_, composing_range);
   composing_ = !composing_range.collapsed();
   return true;
 }
@@ -50,7 +70,7 @@ bool TextInputModel::SetSelection(const TextRange& range) {
   if (!editable_range().Contains(range)) {
     return false;
   }
-  selection_ = range;
+  selection_ = WithoutSplitPairs(text_, range);
   return true;
 }
 
@@ -59,8 +79,9 @@ bool TextInputModel::SetComposingRange(const TextRange& range,
   if (!composing_ || !text_range().Contains(range)) {
     return false;
   }
-  composing_range_ = range;
-  selection_ = TextRange(range.start() + cursor_offset);
+  composing_range_ = WithoutSplitPairs(text_, range);
+  selection_ =
+      WithoutSplitPairs(text_, TextRange(range.start() + cursor_offset));
   return true;
 }
 
